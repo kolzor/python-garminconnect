@@ -150,6 +150,59 @@ def _parse_widget_mfa_vars(html: str) -> dict[str, str]:
     return {m.group(1): m.group(2) for m in _WIDGET_MFA_VARS_RE.finditer(html)}
 
 
+def _emit_widget_shape_diagnostic(response: Any) -> bool:
+    """Emit only the approved local widget-shape fields when explicitly enabled."""
+    if os.environ.get("GARMIN_WIDGET_SHAPE_DIAGNOSTIC") != "1":
+        return False
+
+    text = str(getattr(response, "text", "") or "")
+    status_code = getattr(response, "status_code", 0)
+    title_match = _TITLE_RE.search(text)
+    title = title_match.group(1).strip() if title_match else ""
+    title_lower = title.lower()
+    mfa_vars = _parse_widget_mfa_vars(text)
+    otp_input_present = bool(
+        re.search(
+            r"<input[^>]+(?:name|id)=[\"'][^\"']*(?:mfa|otp|code)[^\"']*[\"']",
+            text,
+            re.IGNORECASE,
+        )
+    )
+    challenge_fields_present = bool(
+        mfa_vars.get("customerGuid") and mfa_vars.get("mfaMethod")
+    )
+    service_ticket_present = bool(re.search(r"[?&]ticket=ST-[^\"&\s]+", text))
+
+    if service_ticket_present:
+        shape_class = "success"
+    elif status_code == 429:
+        shape_class = "rate_limited"
+    elif status_code == 403:
+        shape_class = "forbidden"
+    elif any(marker in title_lower for marker in ("locked", "invalid", "incorrect")):
+        shape_class = "locked" if "locked" in title_lower else "invalid"
+    elif challenge_fields_present and (otp_input_present or "mfa" in title_lower):
+        shape_class = "structured_mfa"
+    elif title or otp_input_present or mfa_vars:
+        shape_class = "unrecognized_challenge"
+    else:
+        shape_class = "connection"
+
+    os.environ["GARMIN_WIDGET_SHAPE_DIAGNOSTIC_EMITTED"] = "1"
+    print(  # noqa: T201 - approved five-field local diagnostic output only
+        "\n".join(
+            (
+                "widget_page_observed=true",
+                f"widget_otp_input_present={str(otp_input_present).lower()}",
+                f"widget_challenge_fields_present={str(challenge_fields_present).lower()}",
+                f"widget_service_ticket_present={str(service_ticket_present).lower()}",
+                f"widget_shape_class={shape_class}",
+            )
+        )
+    )
+    return True
+
+
 def _random_browser_headers() -> dict[str, str]:
     """Generate a random browser User-Agent + sec-ch-ua headers.
 
@@ -184,6 +237,10 @@ class _MFARequired(Exception):
     Stops the strategy chain immediately. The caller (login()) handles it via
     prompt_mfa / return_on_mfa.
     """
+
+
+class _WidgetShapeDiagnosticComplete(Exception):
+    """Stop the one-shot diagnostic before MFA or ticket handling."""
 
 
 def _build_basic_auth(client_id: str) -> str:
@@ -791,6 +848,9 @@ class Client:
             },
             timeout=30,
         )
+
+        if _emit_widget_shape_diagnostic(r):
+            raise _WidgetShapeDiagnosticComplete()
 
         if r.status_code == 429:
             raise GarminConnectTooManyRequestsError("Widget signin POST returned 429")
