@@ -729,6 +729,7 @@ class Garmin:
                         return_on_mfa=self.return_on_mfa,
                     )
                     # In MFA early-return mode, profile/settings are not loaded yet
+                    client._emit_post_ticket_diagnostic("wrapper_login", "mfa")
                     return mfa_status, _legacy_token
                 if tokenstore_path is not None:
                     self.client._tokenstore_path = tokenstore_path
@@ -780,6 +781,7 @@ class Garmin:
             # serialization, debug output) for the lifetime of the object.
             self.password = None
 
+            client._emit_post_ticket_diagnostic("wrapper_login", "success")
             return mfa_status, _legacy_token
 
         except (
@@ -794,12 +796,14 @@ class Garmin:
             logger.debug("Login failed: %s (status=%s)", e, status)
 
             if status == 429 or "429" in error_str:
+                client._emit_post_ticket_diagnostic("wrapper_login", "rate_limited")
                 raise GarminConnectTooManyRequestsError(
                     "Too many login attempts. Please wait a few minutes "
                     "before trying again."
                 ) from e
 
             if status == 401 or "401" in error_str or "unauthorized" in error_str:
+                client._emit_post_ticket_diagnostic("wrapper_login", "authentication")
                 raise GarminConnectAuthenticationError(
                     "Authentication failed (401 Unauthorized). "
                     "Possible causes:\n"
@@ -811,23 +815,31 @@ class Garmin:
 
             auth_indicators = ["unauthorized", "authentication failed"]
             if any(indicator in error_str for indicator in auth_indicators):
+                client._emit_post_ticket_diagnostic("wrapper_login", "authentication")
                 raise GarminConnectAuthenticationError(
                     f"Authentication failed: {e}"
                 ) from e
 
+            client._emit_post_ticket_diagnostic("wrapper_login", "connection")
             raise GarminConnectConnectionError(f"Login failed: {e}") from e
         except FileNotFoundError:
             raise
-        except (GarminConnectTooManyRequestsError, GarminConnectAuthenticationError):
+        except GarminConnectTooManyRequestsError:
+            client._emit_post_ticket_diagnostic("wrapper_login", "rate_limited")
+            raise
+        except GarminConnectAuthenticationError:
+            client._emit_post_ticket_diagnostic("wrapper_login", "authentication")
             raise
         except Exception as e:
             error_str = str(e).lower()
             auth_indicators = ["401", "unauthorized", "authentication", "login failed"]
             if any(indicator in error_str for indicator in auth_indicators):
+                client._emit_post_ticket_diagnostic("wrapper_login", "authentication")
                 raise GarminConnectAuthenticationError(
                     f"Authentication failed: {e}"
                 ) from e
             logger.debug("Login failed: %s", e)
+            client._emit_post_ticket_diagnostic("wrapper_login", "connection")
             raise GarminConnectConnectionError(f"Login failed: {e}") from e
 
     def _load_profile_and_settings(self) -> None:

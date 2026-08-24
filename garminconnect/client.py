@@ -150,6 +150,49 @@ def _parse_widget_mfa_vars(html: str) -> dict[str, str]:
     return {m.group(1): m.group(2) for m in _WIDGET_MFA_VARS_RE.finditer(html)}
 
 
+_POST_TICKET_STAGES = {
+    "service_ticket_extraction",
+    "session_establishment",
+    "di_exchange",
+    "jwt_fallback",
+    "token_verification",
+    "wrapper_login",
+}
+_POST_TICKET_OUTCOMES = {
+    "success",
+    "authentication",
+    "mfa",
+    "rate_limited",
+    "forbidden",
+    "connection",
+    "storage",
+}
+
+
+def _emit_post_ticket_diagnostic(stage: str, outcome: str) -> None:
+    """Emit one finite post-ticket diagnostic record when explicitly enabled."""
+    if os.environ.get("LILVIC_POST_TICKET_DIAGNOSTIC") != "1":
+        return
+    if os.environ.get("LILVIC_POST_TICKET_DIAGNOSTIC_EMITTED") == "1":
+        return
+    if stage not in _POST_TICKET_STAGES or outcome not in _POST_TICKET_OUTCOMES:
+        return
+    os.environ["LILVIC_POST_TICKET_DIAGNOSTIC_EMITTED"] = "1"
+    print(  # noqa: T201 - approved two-field local diagnostic output only
+        f"post_ticket_stage={stage}\npost_ticket_outcome={outcome}"
+    )
+
+
+def _diagnostic_outcome(exc: Exception) -> str:
+    if isinstance(exc, GarminConnectTooManyRequestsError):
+        return "rate_limited"
+    if isinstance(exc, GarminConnectAuthenticationError):
+        return "authentication"
+    if isinstance(exc, GarminConnectConnectionError):
+        return "connection"
+    return "connection"
+
+
 def _random_browser_headers() -> dict[str, str]:
     """Generate a random browser User-Agent + sec-ch-ua headers.
 
@@ -1269,28 +1312,32 @@ class Client:
             )
 
         # Fallback: consume ticket via connect.garmin.com for JWT_WEB cookie
-        if sess is not None:
-            self.cs = sess
+        try:
+            if sess is not None:
+                self.cs = sess
 
-        svc = service_url or self._ios_service_url
-        self.cs.get(
-            svc,
-            params={"ticket": ticket},
-            allow_redirects=True,
-            timeout=30,
-        )
-
-        jwt_web = None
-        for c in self.cs.cookies.jar:
-            if c.name == "JWT_WEB":
-                jwt_web = c.value
-                break
-
-        if not jwt_web:
-            raise GarminConnectAuthenticationError(
-                "JWT_WEB cookie not set after ticket consumption"
+            svc = service_url or self._ios_service_url
+            self.cs.get(
+                svc,
+                params={"ticket": ticket},
+                allow_redirects=True,
+                timeout=30,
             )
-        self.jwt_web = jwt_web
+
+            jwt_web = None
+            for c in self.cs.cookies.jar:
+                if c.name == "JWT_WEB":
+                    jwt_web = c.value
+                    break
+
+            if not jwt_web:
+                raise GarminConnectAuthenticationError(
+                    "JWT_WEB cookie not set after ticket consumption"
+                )
+            self.jwt_web = jwt_web
+        except Exception as exc:
+            _emit_post_ticket_diagnostic("jwt_fallback", _diagnostic_outcome(exc))
+            raise
 
     def _http_post(self, url: str, **kwargs: Any) -> Any:
         """POST using curl_cffi if available, else plain requests."""
