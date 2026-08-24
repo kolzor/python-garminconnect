@@ -176,6 +176,39 @@ def test_signin_page_title_not_mfa():
         c._widget_web_login("e@x.com", "pw")
 
 
+def test_non_success_title_with_service_ticket_establishes_session():
+    """A validated ticket succeeds even when the page title is not Success."""
+    c = client_mod.Client()
+    page = (
+        '<html><head><title>GARMIN Authentication Application</title></head><body>'
+        '<a href="https://sso.garmin.com/sso/embed?ticket=ST-synthetic-ticket"></a>'
+        "</body></html>"
+    )
+    with _widget_session(page), patch.object(c, "_establish_session") as establish:
+        c._widget_web_login("e@x.com", "pw")
+
+    establish.assert_called_once()
+    assert establish.call_args.args[0] == "ST-synthetic-ticket"
+
+
+def test_malformed_service_ticket_does_not_establish_session():
+    """A ticket-shaped value without the required ST- marker fails closed."""
+    c = client_mod.Client()
+    page = (
+        '<html><head><title>GARMIN Authentication Application</title></head><body>'
+        '<a href="https://sso.garmin.com/sso/embed?ticket=not-a-service-ticket"></a>'
+        "</body></html>"
+    )
+    with (
+        _widget_session(page),
+        patch.object(c, "_establish_session") as establish,
+        pytest.raises(GarminConnectConnectionError, match="unexpected title"),
+    ):
+        c._widget_web_login("e@x.com", "pw")
+
+    establish.assert_not_called()
+
+
 def test_unexpected_title_still_errors():
     """A genuinely unknown page must NOT be misread as an MFA challenge."""
     c = client_mod.Client()
