@@ -833,6 +833,15 @@ class Client:
                 f"Widget login: account restricted '{title}'"
             )
 
+        # A structurally valid service ticket establishes the session even when
+        # Garmin's current authentication-page title is not exactly "Success".
+        ticket_match = re.search(r'\?ticket=(ST-[^"&\s]+)', r.text)
+        if ticket_match:
+            self._establish_session(
+                ticket_match.group(1), sess=sess, service_url=sso_embed
+            )
+            return
+
         # MFA challenge. The signin page itself is also titled "GARMIN
         # Authentication Application", so rely on the inline JS variables
         # Garmin emits for the MFA page (mfaMethod, customerGuid, etc.) rather
@@ -859,12 +868,7 @@ class Client:
                 f"Widget login: unexpected title '{title}'"
             )
 
-        # Step 4: Extract service ticket — ticket may appear under any service URL
-        ticket_match = re.search(r'\?ticket=(ST-[^"&\s]+)', r.text)
-        if not ticket_match:
-            raise GarminConnectConnectionError("Widget login: missing service ticket")
-
-        self._establish_session(ticket_match.group(1), sess=sess, service_url=sso_embed)
+        raise GarminConnectConnectionError("Widget login: missing service ticket")
 
     def _complete_mfa_widget(self, mfa_code: str) -> None:
         """Complete MFA for widget flow."""
