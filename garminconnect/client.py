@@ -169,18 +169,26 @@ _POST_TICKET_OUTCOMES = {
 }
 
 
+def _reset_post_ticket_diagnostic() -> None:
+    """Reset the local diagnostic state for one authentication attempt."""
+    for key in (
+        "LILVIC_POST_TICKET_DIAGNOSTIC_STAGE",
+        "LILVIC_POST_TICKET_DIAGNOSTIC_OUTCOME",
+        "LILVIC_POST_TICKET_DIAGNOSTIC_EMITTED",
+    ):
+        os.environ.pop(key, None)
+
+
 def _emit_post_ticket_diagnostic(stage: str, outcome: str) -> None:
-    """Emit one finite post-ticket diagnostic record when explicitly enabled."""
+    """Record one finite diagnostic observation without terminalizing it."""
     if os.environ.get("LILVIC_POST_TICKET_DIAGNOSTIC") != "1":
         return
     if os.environ.get("LILVIC_POST_TICKET_DIAGNOSTIC_EMITTED") == "1":
         return
     if stage not in _POST_TICKET_STAGES or outcome not in _POST_TICKET_OUTCOMES:
         return
-    os.environ["LILVIC_POST_TICKET_DIAGNOSTIC_EMITTED"] = "1"
-    print(  # noqa: T201 - approved two-field local diagnostic output only
-        f"post_ticket_stage={stage}\npost_ticket_outcome={outcome}"
-    )
+    os.environ["LILVIC_POST_TICKET_DIAGNOSTIC_STAGE"] = stage
+    os.environ["LILVIC_POST_TICKET_DIAGNOSTIC_OUTCOME"] = outcome
 
 
 def _diagnostic_outcome(exc: Exception) -> str:
