@@ -298,6 +298,18 @@ def _native_headers(extra: dict[str, str] | None = None) -> dict[str, str]:
     return headers
 
 
+def _widget_navigation_headers(origin: str, referer: str) -> dict[str, str]:
+    """Return the standard headers for a browser form navigation."""
+    return {
+        "Origin": origin,
+        "Referer": referer,
+        "Sec-Fetch-Site": "same-origin",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-User": "?1",
+        "Sec-Fetch-Dest": "document",
+    }
+
+
 class Client:
     """A client to communicate with Garmin Connect."""
 
@@ -782,7 +794,7 @@ class Client:
         r = sess.post(
             f"{sso_base}/signin",
             params=signin_params,
-            headers={"Referer": r.url},
+            headers=_widget_navigation_headers(self._sso, r.url),
             data={
                 "username": email,
                 "password": password,
