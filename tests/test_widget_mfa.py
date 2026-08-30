@@ -43,7 +43,7 @@ def _mfa_page(title, mfa_method, code_sent_to=None, customer_guid="cg-123"):
     if code_sent_to is not None:
         vars_.append(f'var codeSentTo = "{code_sent_to}";')
     return (
-        f'<html><head><title>{title}</title></head><body>'
+        f"<html><head><title>{title}</title></head><body>"
         f'<script>{" ".join(vars_)}</script></body></html>'
     )
 
@@ -104,7 +104,7 @@ def _widget_session(post_text, per_url=None):
 def test_mfa_titles_trigger_mfa(title, method):
     """Both MFA page-title variants must enter the MFA completion flow."""
     c = client_mod.Client()
-    with _widget_session(_mfa_page(title, method)) as cm, pytest.raises(_MFARequired):
+    with _widget_session(_mfa_page(title, method)), pytest.raises(_MFARequired):
         c._widget_web_login("e@x.com", "pw")
 
     assert c._mfa_flow == "widget"
@@ -128,9 +128,7 @@ def test_email_mfa_requests_code_when_not_already_sent():
 def test_email_mfa_does_not_request_code_when_already_sent():
     """If the signin POST already sent a code, do not request another one."""
     c = client_mod.Client()
-    page = _mfa_page(
-        "Enter MFA code for login", "email", code_sent_to="x@example.com"
-    )
+    page = _mfa_page("Enter MFA code for login", "email", code_sent_to="x@example.com")
     with _widget_session(page) as cm, pytest.raises(_MFARequired):
         c._widget_web_login("e@x.com", "pw")
 
@@ -155,11 +153,14 @@ def test_mfa_code_request_rate_limit_falls_through():
     page = _mfa_page("GARMIN Authentication Application", "email")
     per_url = {
         "/sso/verifyMFA/mfaCode": _resp(
-            text="rate limited", status_code=429, url="https://sso.garmin.com/sso/verifyMFA/mfaCode"
+            text="rate limited",
+            status_code=429,
+            url="https://sso.garmin.com/sso/verifyMFA/mfaCode",
         )
     }
-    with _widget_session(page, per_url=per_url), pytest.raises(
-        GarminConnectTooManyRequestsError
+    with (
+        _widget_session(page, per_url=per_url),
+        pytest.raises(GarminConnectTooManyRequestsError),
     ):
         c._widget_web_login("e@x.com", "pw")
 
@@ -169,9 +170,13 @@ def test_signin_page_title_not_mfa():
     Without the MFA JS variables it must not be mistaken for an MFA challenge.
     """
     c = client_mod.Client()
-    page = "<html><head><title>GARMIN Authentication Application</title></head><body></body></html>"
-    with _widget_session(page), pytest.raises(
-        GarminConnectConnectionError, match="unexpected title"
+    page = (
+        "<html><head><title>GARMIN Authentication Application</title></head>"
+        "<body></body></html>"
+    )
+    with (
+        _widget_session(page),
+        pytest.raises(GarminConnectConnectionError, match="unexpected title"),
     ):
         c._widget_web_login("e@x.com", "pw")
 
@@ -180,7 +185,7 @@ def test_non_success_title_with_service_ticket_establishes_session():
     """A validated ticket succeeds even when the page title is not Success."""
     c = client_mod.Client()
     page = (
-        '<html><head><title>GARMIN Authentication Application</title></head><body>'
+        "<html><head><title>GARMIN Authentication Application</title></head><body>"
         '<a href="https://sso.garmin.com/sso/embed?ticket=ST-synthetic-ticket"></a>'
         "</body></html>"
     )
@@ -195,7 +200,7 @@ def test_malformed_service_ticket_does_not_establish_session():
     """A ticket-shaped value without the required ST- marker fails closed."""
     c = client_mod.Client()
     page = (
-        '<html><head><title>GARMIN Authentication Application</title></head><body>'
+        "<html><head><title>GARMIN Authentication Application</title></head><body>"
         '<a href="https://sso.garmin.com/sso/embed?ticket=not-a-service-ticket"></a>'
         "</body></html>"
     )
@@ -213,8 +218,9 @@ def test_unexpected_title_still_errors():
     """A genuinely unknown page must NOT be misread as an MFA challenge."""
     c = client_mod.Client()
     page = "<html><head><title>Some Unrelated Page</title></head><body></body></html>"
-    with _widget_session(page), pytest.raises(
-        GarminConnectConnectionError, match="unexpected title"
+    with (
+        _widget_session(page),
+        pytest.raises(GarminConnectConnectionError, match="unexpected title"),
     ):
         c._widget_web_login("e@x.com", "pw")
 
